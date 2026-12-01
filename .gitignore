@@ -6,3 +6,9 @@ hs_err_pid*
 .metadata
 .recommenders
 RemoteSystemsTempFiles
+
+# web app
+node_modules/
+.DS_Store
+.data-cache/
+*.log
