@@ -42,7 +42,7 @@ npm run build   # production build into docs/ (served by GitHub Pages)
 | `src/lib/ai.ts` | Claude: request understanding and coaching |
 | `src/lib/showdown.ts` | Showdown export, share links, sprites |
 | `src/App.tsx` | The interface |
-| `legacy-java/` | The original 2019 Java Swing app (Gen 1 only) |
+| `museum/exhibit-001-poketeamcalculator-2019/` | The original 2019 Java Swing app, kept as is. It is also on display somewhere in the app. |
 
 ## Credits
 

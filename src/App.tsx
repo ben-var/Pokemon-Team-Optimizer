@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import type { Dex, Meta, Intent, Suggestion, TeamReport, Role } from "./lib/types";
 import { EMPTY_INTENT } from "./lib/types";
 import { buildIndex, suggest, complete, analyze, roleLabel, CORE, type Index } from "./lib/engine";
@@ -7,6 +7,8 @@ import { getKey, setKey } from "./lib/key";
 
 // The Claude SDK is only downloaded when someone with a key uses it.
 const ai = () => import("./lib/ai");
+const Museum = lazy(() => import("./Museum"));
+const KONAMI = ["ArrowUp", "ArrowUp", "ArrowDown", "ArrowDown", "ArrowLeft", "ArrowRight", "ArrowLeft", "ArrowRight", "b", "a"];
 import { exportTeam, readHash, writeHash, spriteUrl } from "./lib/showdown";
 
 const TYPE_COLOR: Record<string, string> = {
@@ -50,6 +52,25 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const [apiKey, setApiKey] = useState(getKey());
   const [showSettings, setShowSettings] = useState(false);
+  const [museum, setMuseum] = useState(() => location.hash === "#museum");
+  const logoTaps = useRef<number[]>([]);
+
+  // Easter egg: the Konami code, five quick taps on the logo, or the small print in the footer.
+  useEffect(() => {
+    let pos = 0;
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement)?.tagName === "INPUT") return;
+      pos = e.key === KONAMI[pos] ? pos + 1 : e.key === KONAMI[0] ? 1 : 0;
+      if (pos === KONAMI.length) { pos = 0; setMuseum(true); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  const tapLogo = () => {
+    const now = Date.now();
+    logoTaps.current = [...logoTaps.current.filter((t) => now - t < 2000), now];
+    if (logoTaps.current.length >= 5) { logoTaps.current = []; setMuseum(true); }
+  };
 
   useEffect(() => {
     loadJSON<Dex>("dex").then(setDex).catch((e) => setError(String(e)));
@@ -65,7 +86,7 @@ export default function App() {
   const suggestions = useMemo(() => (ix && legalTeam.length < 6 ? suggest(ix, legalTeam, intent, 12) : []), [ix, legalTeam, intent]);
   const report = useMemo(() => (ix ? analyze(ix, legalTeam, intent) : null), [ix, legalTeam, intent]);
 
-  useEffect(() => writeHash({ format, team: legalTeam, query: intentBy ? query : undefined }), [format, legalTeam, query, intentBy]);
+  useEffect(() => { if (!museum) writeHash({ format, team: legalTeam, query: intentBy ? query : undefined }); else history.replaceState(null, "", "#museum"); }, [format, legalTeam, query, intentBy, museum]);
   useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => setToast(null), 2200);
@@ -112,11 +133,15 @@ export default function App() {
 
   const fmtInfo = dex.formats.find((f) => f.id === format);
 
+  if (museum) {
+    return <Suspense fallback={<div className="boot"><div className="spinner" />Opening the museum…</div>}><Museum dex={dex} onExit={() => setMuseum(false)} /></Suspense>;
+  }
+
   return (
     <div className="app">
       <header className="top">
         <div className="brand">
-          <span className="logo">◆</span>
+          <span className="logo" onClick={tapLogo} role="presentation">◆</span>
           <div>
             <h1>Team Optimizer</h1>
             <p className="sub">Pokémon teams from {fmtInfo?.battles.toLocaleString()} real high-ladder battles</p>
@@ -205,7 +230,7 @@ export default function App() {
 
       <footer>
         Data: Smogon usage statistics ({dex.month}, {meta.cutoff}+ rating) and Pokémon Showdown via @pkmn/dex. Sprites: Pokémon Showdown.
-        Rebuilt in 2026 from a <a href="https://github.com/ben-var/Pokemon-Team-Optimizer/tree/master/legacy-java">2019 Java app</a>. Pokémon is © Nintendo / Game Freak; this is a fan tool.
+        Rebuilt in 2026 from a 2019 Java app, <button className="link quiet" onClick={() => setMuseum(true)}>now in a museum</button>. Pokémon is © Nintendo / Game Freak; this is a fan tool.
       </footer>
       {toast && <div className="toast">{toast}</div>}
     </div>
@@ -295,7 +320,7 @@ function SuggestionCard({ ix, s, rank, best, onAdd }: { ix: Index; s: Suggestion
         <div className="s-title"><b>{sp.name}</b><Types types={sp.types} /></div>
         <div className="bar"><span style={{ width: `${pctOfBest}%` }} /></div>
         <ul className="reasons">
-          {s.reasons.slice(0, 3).map((r, i) => <li key={i} className={r.kind}><span className="ri">{REASON_ICON[r.kind]}</span>{r.text}</li>)}
+          {s.reasons.slice(0, 3).map((r, i) => <li key={i} className={`r-${r.kind}`}><span className="ri">{REASON_ICON[r.kind]}</span>{r.text}</li>)}
         </ul>
       </div>
       <button className="primary small" onClick={onAdd}>Add</button>

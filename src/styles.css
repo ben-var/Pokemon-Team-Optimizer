@@ -160,7 +160,7 @@ h1 { margin: 0; font-size: 22px; letter-spacing: 0.02em; }
 .reasons { list-style: none; margin: 0; padding: 0; font-size: 12.5px; color: #c8cde0; display: grid; gap: 3px; }
 .reasons li { display: flex; gap: 7px; }
 .ri { color: var(--cyan); width: 12px; flex: none; text-align: center; }
-.reasons li.warning, .reasons li.warning .ri { color: var(--ok); }
+.reasons li.r-warning, .reasons li.r-warning .ri { color: var(--ok); }
 
 /* score */
 .score { display: flex; gap: 18px; align-items: center; }
@@ -230,3 +230,6 @@ footer { margin-top: 36px; color: var(--muted); font-size: 12px; text-align: cen
 @keyframes blink { 50% { opacity: 0; } }
 @keyframes pop { from { opacity: 0; transform: translateY(6px) scale(0.98); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+.link.quiet { color: inherit; text-decoration-color: rgba(138, 145, 168, 0.4); font-size: inherit; }
+.logo { cursor: default; user-select: none; }

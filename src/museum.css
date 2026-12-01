@@ -1,0 +1,120 @@
+/* The museum: warm plaster walls, gilt frames and serif placards, the opposite of the app's neon. */
+.museum {
+  --wall: #efe6d6;
+  --wall-dark: #e3d6bf;
+  --ink: #2b2118;
+  --ink-soft: #6b5a48;
+  --gold: #b8913d;
+  --velvet: #7a1f2b;
+  min-height: 100vh;
+  color: var(--ink);
+  font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  background:
+    radial-gradient(1200px 500px at 50% -10%, rgba(255, 250, 235, 0.9), transparent 70%),
+    repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.015) 0 2px, transparent 2px 6px),
+    linear-gradient(var(--wall), var(--wall-dark));
+  padding-bottom: 80px;
+  animation: museum-in 0.6s ease;
+}
+.museum code, .museum pre { font-family: "Courier New", Courier, monospace; }
+
+.museum-top {
+  display: flex; justify-content: space-between; align-items: center; padding: 14px 28px;
+  font: 12px/1 ui-sans-serif, system-ui, sans-serif; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-soft);
+  border-bottom: 1px solid rgba(43, 33, 24, 0.12);
+}
+.museum-exit, .gift {
+  font: 600 13px ui-sans-serif, system-ui, sans-serif; letter-spacing: 0.04em; border: 1px solid var(--ink); background: transparent;
+  color: var(--ink); padding: 8px 16px; border-radius: 2px;
+}
+.museum-exit:hover, .gift:hover { background: var(--ink); color: var(--wall); }
+
+.museum-hero { text-align: center; padding: 64px 24px 30px; }
+.eyebrow { font: 600 12px ui-sans-serif, system-ui, sans-serif; letter-spacing: 0.32em; text-transform: uppercase; color: var(--gold); margin: 0 0 18px; }
+.museum-hero h1 { font-size: clamp(40px, 6vw, 76px); line-height: 1.02; margin: 0; font-weight: 400; }
+.museum-hero h1 em { font-style: italic; }
+.dates { color: var(--ink-soft); font-style: italic; margin: 18px 0 0; }
+.dates code { font-style: normal; font-size: 0.85em; background: rgba(43, 33, 24, 0.06); padding: 1px 6px; }
+.rope { position: relative; height: 40px; max-width: 560px; margin: 34px auto 0; }
+.rope::before {
+  content: ""; position: absolute; left: 24px; right: 24px; top: 8px; height: 22px;
+  border-bottom: 6px solid var(--velvet); border-radius: 0 0 50% 50% / 0 0 100% 100%;
+}
+.rope span { position: absolute; top: 0; width: 14px; height: 40px; border-radius: 7px 7px 2px 2px; background: linear-gradient(90deg, #8c6a26, #e2c47a, #8c6a26); }
+.rope span:first-child { left: 16px; }
+.rope span:last-child { right: 16px; }
+
+.gallery {
+  max-width: 1200px; margin: 30px auto 0; padding: 0 28px;
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 44px 36px; align-items: start;
+}
+@media (max-width: 960px) { .gallery { grid-template-columns: 1fr; } }
+.frame { margin: 0; }
+.frame.wide { grid-column: span 2; }
+@media (max-width: 960px) { .frame.wide { grid-column: auto; } }
+.frame > img, .frame .sprites-row, .frame.card > pre, .frame.card > blockquote {
+  display: block; width: 100%; background: #fff; padding: 14px;
+  border: 14px solid transparent;
+  border-image: linear-gradient(135deg, #8c6a26, #e8cf8a 30%, #9c7a32 55%, #f1dc9e 75%, #7d5d1f) 1;
+  box-shadow: 0 2px 0 rgba(255, 255, 255, 0.6) inset, 0 18px 40px rgba(60, 40, 10, 0.28), 0 4px 10px rgba(60, 40, 10, 0.2);
+}
+.frame > img { height: auto; image-rendering: auto; }
+.sprites-row { display: flex; justify-content: space-around; align-items: center; }
+.sprites-row img, .zapdos > img { image-rendering: pixelated; }
+.frame.card { display: flex; flex-direction: column; }
+.zapdos > img { align-self: center; margin-bottom: 14px; filter: drop-shadow(0 10px 12px rgba(60, 40, 10, 0.3)); }
+.zapdos blockquote { margin: 0; text-align: center; font-size: 15px; }
+.frame.card > pre { margin: 0; font-size: 13.5px; line-height: 1.7; white-space: pre-wrap; overflow-x: auto; color: #1b1510; }
+.tablet > pre { background: linear-gradient(135deg, #cfc7b8, #b9b0a0); color: #3d3328; letter-spacing: 0.18em; text-shadow: 0 1px 0 rgba(255, 255, 255, 0.5); }
+.todo > pre { background: #fffbe6; color: #6a4b00; font-size: 12.5px; }
+
+.placard {
+  margin-top: 16px; padding: 12px 16px; background: #faf6ee; border: 1px solid rgba(43, 33, 24, 0.15);
+  box-shadow: 0 3px 8px rgba(60, 40, 10, 0.12); font-size: 15px; line-height: 1.45;
+}
+.placard b { font-weight: 700; }
+.placard span { display: block; margin-top: 4px; color: var(--ink-soft); font-size: 14px; }
+.placard .sic { display: inline; color: var(--velvet); font-style: italic; font-size: 13px; }
+
+.versus { max-width: 1100px; margin: 90px auto 0; padding: 0 28px; }
+.versus h2 { text-align: center; font-weight: 400; font-size: 42px; margin: 0 0 30px; }
+.versus h2 span { font-style: italic; color: var(--ink-soft); }
+.versus-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0; border-radius: 6px; overflow: hidden; box-shadow: 0 24px 60px rgba(30, 20, 5, 0.3); }
+@media (max-width: 860px) { .versus-grid { grid-template-columns: 1fr; } }
+.versus h3 { margin: 0 0 16px; font-size: 13px; letter-spacing: 0.3em; text-transform: uppercase; }
+.then { background: #d9ccb4; padding: 28px 30px; filter: sepia(0.25); }
+.then h3 { color: var(--ink-soft); }
+.now {
+  padding: 28px 30px; color: #e8ebf4; font-family: Inter, ui-sans-serif, system-ui, sans-serif;
+  background:
+    radial-gradient(500px 240px at 100% 0%, rgba(62, 230, 255, 0.18), transparent 70%),
+    radial-gradient(500px 240px at 0% 100%, rgba(139, 108, 255, 0.22), transparent 70%),
+    #0b0d15;
+}
+.now h3 { color: #3ee6ff; }
+.row { display: grid; grid-template-columns: 150px 1fr; gap: 14px; padding: 9px 0; border-top: 1px solid rgba(43, 33, 24, 0.14); font-size: 15px; }
+.now .row { border-top-color: rgba(255, 255, 255, 0.08); }
+.row span { color: var(--ink-soft); font-size: 13px; padding-top: 1px; }
+.now .row span { color: #8a91a8; }
+.row b { font-weight: 600; }
+.moral { text-align: center; font-style: italic; color: var(--ink-soft); margin: 28px auto 0; max-width: 640px; }
+
+.museum-foot { text-align: center; margin-top: 70px; padding: 0 24px; }
+.museum-foot p { color: var(--ink-soft); font-size: 13px; font-style: italic; margin-top: 18px; }
+
+@keyframes museum-in { from { opacity: 0; filter: sepia(1); } to { opacity: 1; filter: none; } }
+
+/* layout fixes after the first render */
+.sprites-row { flex-wrap: nowrap; gap: 6px; }
+.sprites-row img { width: 22%; height: auto; max-width: 84px; }
+.frame.zapdos > img { width: 120px; height: 120px; padding: 12px; }
+.tab-grid {
+  display: grid; grid-template-columns: repeat(18, 1fr); gap: 2px; padding: 16px 12px; font: 600 11px "Courier New", monospace;
+  background: linear-gradient(135deg, #cfc7b8, #b9b0a0); color: #3d3328; text-shadow: 0 1px 0 rgba(255, 255, 255, 0.5);
+  border: 14px solid transparent; border-image: linear-gradient(135deg, #8c6a26, #e8cf8a 30%, #9c7a32 55%, #f1dc9e 75%, #7d5d1f) 1;
+  box-shadow: 0 18px 40px rgba(60, 40, 10, 0.28), 0 4px 10px rgba(60, 40, 10, 0.2);
+}
+.tab-grid span { text-align: center; line-height: 1.9; }
+.tab-grid .v20 { color: #7a1f2b; }
+.tab-grid .v05 { color: #2f5d3a; }
+.tab-grid .v00 { color: #000; text-decoration: underline; }
