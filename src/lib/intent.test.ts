@@ -28,4 +28,10 @@ describe("keyword intent parser", () => {
     expect(m.monotype).toBe("Steel");
     expect(m.archetype).toBe("stall");
   });
+  it("treats don't / never as exclusions, not requests", () => {
+    expect(parseIntent("dont use Pelipper", dex, ou).exclude).toEqual(["pelipper"]);
+    const i = parseIntent("rain team, don’t use Pelipper, never Kingambit", dex, ou);
+    expect(i.include).toEqual([]);
+    expect(i.exclude.sort()).toEqual(["kingambit", "pelipper"]);
+  });
 });

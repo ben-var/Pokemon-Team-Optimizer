@@ -15,7 +15,7 @@ const ARCHETYPE_WORDS: [RegExp, Archetype][] = [
   [/\bbalance[d]?\b|\bbulky offen[cs]e\b/i, "balance"],
 ];
 
-const NEGATION = /\b(no|not|without|exclude|except|avoid|ban|skip|hate)\b/i;
+const NEGATION = /\b(no|not|never|without|exclude|except|avoid|ban|skip|hate)\b|\b(don['’]?t|do not)\b/i;
 const BEAT = /\b(beat|beats|counter|counters|check|checks|handle|handles|stop|stops|vs\.?|versus|against|deal with|answer)\b/i;
 
 const toID = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
