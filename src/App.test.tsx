@@ -61,4 +61,17 @@ describe("app", () => {
     fireEvent.click(screen.getByText("Ubers"));
     await screen.findByText(/69,801 real high-ladder battles/, {}, { timeout: 5000 });
   });
+
+  it("draws the meta map and adds a Pokémon from it", async () => {
+    render(<App />);
+    await screen.findByText("Meta map", {}, { timeout: 5000 });
+    expect(screen.getByText(/cores found in OU pairings/)).toBeTruthy();
+    const pelipper = document.querySelector('.map .node[aria-label="Pelipper"]')!;
+    fireEvent.click(pelipper);
+    const card = document.querySelector(".map-card") as HTMLElement;
+    expect(within(card).getByText(/Rain · Pelipper/)).toBeTruthy();
+    fireEvent.click(within(card).getByText("Add to team"));
+    await waitFor(() => expect([...document.querySelectorAll(".slot.member .name")].map((n) => n.textContent)).toContain("Pelipper"));
+    expect(within(document.querySelector(".map-card") as HTMLElement).getByText("On your team")).toBeTruthy();
+  });
 });

@@ -15,6 +15,7 @@ Build competitive Pokémon teams from what actually wins on the ladder. Describe
   - **Viability:** how established it is in the tier.
 - **Plain-English requests.** For example, "rain team that beats Kingambit, no Great Tusk", "mono steel stall" or "hyper offense around Dragapult". A built-in parser handles the common phrasings; with an API key, Claude Opus 5.5 understands anything and turns it into exact constraints.
 - **Full-team search.** A beam search completes your team to six and ranks finished teams on the whole picture, not just greedy picks. Lock the members you want to keep, then rebuild the rest.
+- **Meta map.** The whole tier as a living map: Pokémon that top players pair more often than chance pull together, so the meta's real cores (rain, sun, sand, stall and the rest) surface as named clusters, found from pairing data alone. Your team glows, the best next picks pulse, and tapping any Pokémon shows its strongest partners with one-tap add.
 - **Threat radar, type matrix and role checklist** update live as you edit.
 - **Coach (Claude).** It writes a game plan for your team (win condition, lead, matchups to fear, one change to try), built from the same numbers you see.
 - **Showdown export and share links.** Copy the team in Showdown's import format; the URL always holds the current team.
@@ -40,6 +41,7 @@ npm run build   # production build into docs/ (served by GitHub Pages)
 | `src/lib/engine.ts` | Scoring, team search and team analysis |
 | `src/lib/intent.ts` | Built-in plain-English parser |
 | `src/lib/ai.ts` | Claude: request understanding and coaching |
+| `src/lib/metamap.ts` | Meta map: pairing graph, core detection and force layout |
 | `src/lib/showdown.ts` | Showdown export, share links, sprites |
 | `src/App.tsx` | The interface |
 | `museum/exhibit-001-poketeamcalculator-2019/` | The original 2019 Java Swing app, kept as is. It is also on display somewhere in the app. |
