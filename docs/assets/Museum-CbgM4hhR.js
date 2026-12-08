@@ -1,4 +1,4 @@
-import{i as e,n as t}from"./index-C07ijr37.js";var n=`package edu.miracosta.cs113;
+import{i as e,n as t}from"./index-4UOZVBbv.js";var n=`package edu.miracosta.cs113;
 /** This class is the frame for which the graph will be built on.
  * A matrix graph should be more efficient if the graph were to be undirected 
  * with a lot of choices for pokemon it could become dense quickly.
@@ -2351,6 +2351,7 @@ import { getKey, setKey } from "./lib/key";
 // The Claude SDK is only downloaded when someone with a key uses it.
 const ai = () => import("./lib/ai");
 const Museum = lazy(() => import("./Museum"));
+import MetaMap from "./MetaMap";
 const KONAMI = ["ArrowUp", "ArrowUp", "ArrowDown", "ArrowDown", "ArrowLeft", "ArrowRight", "ArrowLeft", "ArrowRight", "b", "a"];
 import { exportTeam, readHash, writeHash, spriteUrl } from "./lib/showdown";
 
@@ -2559,6 +2560,8 @@ export default function App() {
               </div>
             </section>
           )}
+
+          <MetaMap ix={ix} team={legalTeam} picks={suggestions.map((s) => s.id)} onAdd={add} />
 
           <Coach ix={ix} team={legalTeam} report={report} suggestions={suggestions} request={intentBy ? query : ""} apiKey={apiKey} onNeedKey={() => setShowSettings(true)} />
         </div>
@@ -2835,7 +2838,222 @@ function Coach({ ix, team, report, suggestions, request, apiKey, onNeedKey }: {
     </section>
   );
 }
-`,u=`// Claude in the browser, with the user's own API key (kept in localStorage, sent only to api.anthropic.com).
+`,u=`import { useEffect, useMemo, useRef, useState } from "react";
+import type { Index } from "./lib/engine";
+import { alphaAt, bounds, buildGraph, placeLabels, settle, step, type MetaGraph } from "./lib/metamap";
+import { spriteUrl } from "./lib/showdown";
+
+const TICKS = 320;
+const TICKS_PER_FRAME = 2;
+type View = { x: number; y: number; w: number; h: number };
+
+function reducedMotion() {
+  return typeof window === "undefined" || typeof requestAnimationFrame !== "function" || !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+}
+
+/**
+ * The whole tier as a living map: Pokémon that top players pair more often than chance pull together,
+ * so the meta's real cores show up as clusters. Your team glows; the best next picks pulse.
+ */
+export default function MetaMap({ ix, team, picks, onAdd }: { ix: Index; team: string[]; picks: string[]; onAdd: (id: string) => void }) {
+  const graph = useMemo<MetaGraph>(() => {
+    const g = buildGraph(ix);
+    return reducedMotion() ? settle(g, TICKS) : g;
+  }, [ix]);
+  const [, setFrame] = useState(0);
+  const [settled, setSettled] = useState(false);
+  const [focus, setFocus] = useState<number | null>(null);
+  const [view, setView] = useState<View | null>(null); // null = fit everything
+  const drag = useRef<{ x: number; y: number; v: View; moved: boolean } | null>(null);
+  const svg = useRef<SVGSVGElement>(null);
+
+  // Animate the layout settling, a couple of simulation steps per frame.
+  useEffect(() => {
+    setFocus(null);
+    setView(null);
+    if (reducedMotion()) { setSettled(true); return; }
+    setSettled(false);
+    let t = 0;
+    let raf = 0;
+    const run = () => {
+      for (let i = 0; i < TICKS_PER_FRAME && t < TICKS; i++, t++) step(graph, alphaAt(t, TICKS));
+      setFrame((f) => f + 1);
+      if (t < TICKS) raf = requestAnimationFrame(run);
+      else setSettled(true);
+    };
+    raf = requestAnimationFrame(run);
+    return () => cancelAnimationFrame(raf);
+  }, [graph]);
+
+  const { nodes, edges, cores, adj, byId } = graph;
+  const coreLabels = placeLabels(graph);
+  const box = bounds(graph);
+  const labelTop = Math.min(box.y, ...coreLabels.map((c) => c.y - 24));
+  const fit = { ...box, y: labelTop, h: box.h + (box.y - labelTop) };
+  const v = view ?? fit;
+  const teamIdx = new Set(team.map((id) => byId.get(id)).filter((i): i is number => i !== undefined));
+  const pickRank = new Map(picks.slice(0, 5).map((id, r) => [byId.get(id), r + 1] as const));
+  const near = focus !== null ? new Set([focus, ...adj[focus].map(([j]) => j)]) : null;
+  const name = (i: number) => ix.dex.pokemon[nodes[i].id]?.name ?? nodes[i].id;
+  const coreColor = (c: number) => cores[c]?.color ?? "#8a91a8";
+
+  // --- pan and zoom -------------------------------------------------------------------------------
+  const toWorld = (cx: number, cy: number) => {
+    const r = svg.current!.getBoundingClientRect();
+    const s = Math.max(v.w / r.width, v.h / r.height); // preserveAspectRatio="xMidYMid meet"
+    return { x: v.x + v.w / 2 + (cx - r.left - r.width / 2) * s, y: v.y + v.h / 2 + (cy - r.top - r.height / 2) * s, s };
+  };
+  const zoom = (factor: number, cx?: number, cy?: number) => {
+    const c = cx !== undefined && cy !== undefined && svg.current ? toWorld(cx, cy) : { x: v.x + v.w / 2, y: v.y + v.h / 2 };
+    const w = Math.min(Math.max(v.w * factor, 220), fit.w * 1.6);
+    const h = (w / v.w) * v.h;
+    setView({ x: c.x - (c.x - v.x) * (w / v.w), y: c.y - (c.y - v.y) * (h / v.h), w, h });
+  };
+  const zoomTo = (ids: string[]) => {
+    const ps = ids.map((id) => nodes[byId.get(id)!]);
+    const x0 = Math.min(...ps.map((p) => p.x - p.r)) - 60, x1 = Math.max(...ps.map((p) => p.x + p.r)) + 60;
+    const y0 = Math.min(...ps.map((p) => p.y - p.r)) - 70, y1 = Math.max(...ps.map((p) => p.y + p.r)) + 50;
+    setView({ x: x0, y: y0, w: x1 - x0, h: y1 - y0 });
+  };
+  useEffect(() => {
+    const el = svg.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => { e.preventDefault(); zoom(e.deltaY > 0 ? 1.15 : 1 / 1.15, e.clientX, e.clientY); };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  });
+  const zoomed = view !== null;
+
+  const f = focus !== null ? nodes[focus] : null;
+  const fMon = f ? ix.byId.get(f.id) : undefined;
+  const fCore = f && f.cluster >= 0 ? cores[f.cluster] : undefined;
+
+  return (
+    <section className="panel metamap">
+      <div className="panel-head">
+        <h2>Meta map</h2>
+        <span className="muted">{nodes.length} Pokémon · {cores.length} cores found in {ix.meta.label} pairings</span>
+      </div>
+      <div className="map-stage">
+        <svg
+          ref={svg}
+          className={\`map \${settled ? "settled" : ""}\`}
+          viewBox={\`\${v.x} \${v.y} \${v.w} \${v.h}\`}
+          style={{ touchAction: zoomed ? "none" : "pan-y" }}
+          role="img"
+          aria-label={\`Map of \${ix.meta.label}: \${cores.map((c) => c.label).join(", ")}\`}
+          onPointerDown={(e) => {
+            if (!zoomed && e.pointerType !== "mouse") return;
+            drag.current = { x: e.clientX, y: e.clientY, v, moved: false };
+          }}
+          onPointerMove={(e) => {
+            const d = drag.current;
+            if (!d || !svg.current) return;
+            const r = svg.current.getBoundingClientRect();
+            const s = Math.max(d.v.w / r.width, d.v.h / r.height);
+            const dx = e.clientX - d.x, dy = e.clientY - d.y;
+            if (!d.moved && Math.abs(dx) + Math.abs(dy) < 5) return;
+            d.moved = true;
+            setView({ ...d.v, x: d.v.x - dx * s, y: d.v.y - dy * s });
+          }}
+          onPointerUp={() => { setTimeout(() => (drag.current = null)); }}
+          onPointerLeave={() => (drag.current = null)}
+          onClick={(e) => { if (e.target === svg.current && !drag.current?.moved) setFocus(null); }}
+        >
+          <defs>
+            <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+              <feGaussianBlur stdDeviation="6" result="b" />
+              <feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge>
+            </filter>
+          </defs>
+
+          <g className="edges">
+            {edges.map((e, k) => {
+              const a = nodes[e.a], b = nodes[e.b];
+              const onTeam = teamIdx.has(e.a) && teamIdx.has(e.b);
+              const lit = focus !== null && (e.a === focus || e.b === focus);
+              const same = a.cluster === b.cluster && a.cluster >= 0;
+              const op = lit ? 0.95 : onTeam ? 0.9 : near ? 0.04 : 0.1 + 0.3 * e.w;
+              return (
+                <line key={k} x1={a.x} y1={a.y} x2={b.x} y2={b.y}
+                  stroke={onTeam ? "#ffd35c" : same ? coreColor(a.cluster) : "#cfd6ff"}
+                  strokeWidth={onTeam ? 4 : lit ? 1.5 + 3 * e.w : 1 + 2 * e.w} strokeOpacity={op} />
+              );
+            })}
+          </g>
+
+          <g className="core-labels">
+            {coreLabels.map((c) => (
+              <text key={c.id} x={c.x} y={c.y} fill={c.color} className="core-label" onClick={() => zoomTo(c.members)}>{c.label}</text>
+            ))}
+          </g>
+
+          <g className="nodes">
+            {nodes.map((p, i) => {
+              const mine = teamIdx.has(i);
+              const rank = pickRank.get(i);
+              const dim = near && !near.has(i);
+              const showName = mine || i === focus || (near?.has(i) ?? p.r > 30);
+              return (
+                <g key={p.id} transform={\`translate(\${p.x} \${p.y})\`} opacity={dim ? 0.18 : 1}
+                  className={\`node\${mine ? " mine" : ""}\${rank ? " pick" : ""}\`}
+                  role="button" aria-label={name(i)} tabIndex={-1}
+                  onPointerEnter={(e) => e.pointerType === "mouse" && setFocus(i)}
+                  onClick={(e) => { e.stopPropagation(); if (!drag.current?.moved) setFocus(i === focus ? null : i); }}
+                  onDoubleClick={() => onAdd(p.id)}
+                >
+                  <title>{name(i)}</title>
+                  {mine && <circle r={p.r + 7} className="halo" filter="url(#glow)" />}
+                  {rank && !mine && <circle r={p.r + 6} className="pulse" />}
+                  <circle r={p.r} className="disc" stroke={p.cluster >= 0 ? coreColor(p.cluster) : "#5a6078"} />
+                  <image href={spriteUrl(ix.dex, p.id)} x={-p.r * 1.05} y={-p.r * 1.05} width={p.r * 2.1} height={p.r * 2.1}
+                    onError={(e) => { const img = e.currentTarget; if (!img.dataset.fallback) { img.dataset.fallback = "1"; img.setAttribute("href", spriteUrl(ix.dex, p.id, "gen5")); } }} />
+                  {rank && !mine && <g transform={\`translate(\${p.r * 0.75} \${-p.r * 0.75})\`} className="rank"><circle r={9} /><text y={3.5}>{rank}</text></g>}
+                  {showName && <text y={p.r + 13} className="node-name">{name(i)}</text>}
+                </g>
+              );
+            })}
+          </g>
+        </svg>
+
+        <div className="map-tools">
+          <button className="ghost small" onClick={() => zoom(1 / 1.4)} aria-label="Zoom in">+</button>
+          <button className="ghost small" onClick={() => zoom(1.4)} aria-label="Zoom out">−</button>
+          {zoomed && <button className="ghost small" onClick={() => setView(null)}>Fit</button>}
+          {team.length > 1 && <button className="ghost small" onClick={() => zoomTo(team.filter((id) => byId.has(id)))}>My team</button>}
+        </div>
+
+        {f && fMon && (
+          <div className="map-card" style={{ borderColor: fCore?.color }}>
+            <div className="map-card-head">
+              <b>{name(focus!)}</b>
+              <span className="muted">{(fMon.usage * 100).toFixed(1)}% usage</span>
+            </div>
+            {fCore && <div className="map-core" style={{ color: fCore.color }}>{fCore.label} core</div>}
+            <div className="map-mates">
+              {adj[focus!].slice(0, 5).map(([j, lift]) => (
+                <button key={j} className="mate" onClick={() => setFocus(j)}>
+                  {name(j)} <b>×{lift.toFixed(1)}</b>
+                </button>
+              ))}
+            </div>
+            <div className="map-card-foot">
+              <span className="muted">×N = paired N times more often than chance</span>
+              {team.includes(f.id) ? <span className="on-team">On your team</span>
+                : <button className="primary small" disabled={team.length >= 6} onClick={() => onAdd(f.id)}>{team.length >= 6 ? "Team full" : "Add to team"}</button>}
+            </div>
+          </div>
+        )}
+      </div>
+      <p className="hint">
+        Lines join Pokémon that top players pair more often than chance; size is usage; colour is the core it belongs to.
+        <span className="legend"><i className="lg mine" /> your team <i className="lg pick" /> best next picks</span>
+        Tap a Pokémon to see its partners, or a core's name to zoom in.
+      </p>
+    </section>
+  );
+}
+`,d=`// Claude in the browser, with the user's own API key (kept in localStorage, sent only to api.anthropic.com).
 //   - understand(): plain-English request -> Intent, via structured outputs
 //   - coach():      streamed game plan for the finished team
 // Both use Claude Opus 5.5 with server-side refusal fallbacks enabled.
@@ -2974,7 +3192,7 @@ export async function coach(
   const final = await stream.finalMessage();
   if (final.stop_reason === "refusal") throw new Error("Claude declined to coach this team.");
 }
-`,d=`// The team engine. Everything here is plain data in, data out, so it runs in the browser and in tests.
+`,f=`// The team engine. Everything here is plain data in, data out, so it runs in the browser and in tests.
 //
 // A candidate is scored on five things, all from the month's high-ladder statistics:
 //   synergy  - how much more often top players pair it with the current team than chance (teammate lift)
@@ -3008,11 +3226,11 @@ const ROLE_LABEL: Record<Role, string> = {
 /** Roles every team should cover, in order of importance. */
 const CORE_ROLES: Role[] = ["hazards", "removal", "pivot", "speed", "priority"];
 
-const WEATHER_SETTERS: Record<string, Archetype> = {
+export const WEATHER_SETTERS: Record<string, Archetype> = {
   drizzle: "rain", primordialsea: "rain", drought: "sun", desolateland: "sun", orichalcumpulse: "sun",
   sandstream: "sand", snowwarning: "snow",
 };
-const WEATHER_ABUSERS: Record<string, Archetype> = {
+export const WEATHER_ABUSERS: Record<string, Archetype> = {
   swiftswim: "rain", raindish: "rain", hydration: "rain", dryskin: "rain",
   chlorophyll: "sun", solarpower: "sun", protosynthesis: "sun", flowergift: "sun", harvest: "sun",
   sandrush: "sand", sandforce: "sand", sandveil: "sand",
@@ -3441,7 +3659,7 @@ export function analyze(ix: Index, team: string[], intent: Intent): TeamReport {
 
 export const roleLabel = (r: Role) => ROLE_LABEL[r];
 export const CORE = CORE_ROLES;
-`,f=`// Turns a plain-English request into an Intent without any AI: a fast fallback when there's no API key,
+`,p=`// Turns a plain-English request into an Intent without any AI: a fast fallback when there's no API key,
 // and the safety net when the AI is unavailable.
 
 import type { Archetype, Dex, Intent, Meta } from "./types";
@@ -3539,11 +3757,261 @@ export function parseIntent(text: string, dex: Dex, meta: Meta): Intent {
   void toID;
   return intent;
 }
-`,p=`// The user's Anthropic API key, kept only in this browser's localStorage.
+`,m=`// The user's Anthropic API key, kept only in this browser's localStorage.
 const KEY_STORAGE = "pto.anthropicKey";
 export const getKey = () => localStorage.getItem(KEY_STORAGE) ?? "";
 export const setKey = (k: string) => (k ? localStorage.setItem(KEY_STORAGE, k.trim()) : localStorage.removeItem(KEY_STORAGE));
-`,m=`// Showdown team export ("paste" format) and shareable links.
+`,h=`// The meta map: the whole tier as a graph. Pokémon that top players pair more often than chance are
+// joined, a force layout pulls those pairs together, and label propagation names the cores that emerge.
+// Pure and deterministic so it can be tested; the component only animates it.
+
+import { WEATHER_ABUSERS, WEATHER_SETTERS, type Index } from "./engine";
+
+export interface MapNode {
+  id: string;
+  usage: number;
+  r: number;
+  cluster: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+}
+
+export interface MapEdge {
+  a: number;
+  b: number;
+  lift: number;
+  /** 0..1 spring strength */
+  w: number;
+}
+
+export interface Core {
+  id: number;
+  label: string;
+  members: string[];
+  color: string;
+}
+
+export interface MetaGraph {
+  nodes: MapNode[];
+  edges: MapEdge[];
+  cores: Core[];
+  /** node index -> [neighbour index, lift] sorted by lift */
+  adj: [number, number][][];
+  byId: Map<string, number>;
+}
+
+/** Each Pokémon keeps its strongest partnerships only; the rest is noise for a picture. */
+const MATES_PER_MON = 4;
+/** Paired at least this many times more often than chance. */
+const MIN_LIFT = 1.4;
+const CORE_COLORS = ["#3ee6ff", "#8b6cff", "#ff7a3d", "#35e08a", "#ff5c9a", "#ffc84a", "#4d9bff", "#d9b05c", "#b35ccf", "#7fe3e0"];
+
+export function buildGraph(ix: Index): MetaGraph {
+  const mons = ix.meta.mons;
+  const byId = new Map(mons.map((m, i) => [m.id, i]));
+  const maxUsage = mons[0]?.usage ?? 1;
+
+  // Edges: each Pokémon's top partners by lift, merged both ways. Lift alone favours rare pairs, so a
+  // partner must also be a real part of the tier (in the top half of usage, or the pair is mutual).
+  const pairs = new Map<string, number>();
+  for (const m of mons) {
+    const top = m.mates
+      .filter(([id, l]) => byId.has(id) && id !== m.id && l >= MIN_LIFT)
+      .sort((p, q) => q[1] - p[1])
+      .slice(0, MATES_PER_MON);
+    for (const [id, l] of top) {
+      const key = m.id < id ? \`\${m.id}|\${id}\` : \`\${id}|\${m.id}\`;
+      pairs.set(key, Math.max(pairs.get(key) ?? 0, l));
+    }
+  }
+  const maxLog = Math.log(Math.max(...pairs.values(), 2));
+  const edges: MapEdge[] = [...pairs].map(([k, lift]) => {
+    const [a, b] = k.split("|");
+    return { a: byId.get(a)!, b: byId.get(b)!, lift, w: Math.min(1, Math.log(lift) / maxLog) };
+  });
+
+  const adj: [number, number][][] = mons.map(() => []);
+  for (const e of edges) {
+    adj[e.a].push([e.b, e.lift]);
+    adj[e.b].push([e.a, e.lift]);
+  }
+  for (const list of adj) list.sort((p, q) => q[1] - p[1]);
+
+  // Cores: label propagation weighted by lift only (weighting by usage lets popular Pokémon swallow niche
+  // cores like rain), visiting the most-used Pokémon first so results are stable.
+  const label = mons.map((_, i) => i);
+  for (let round = 0; round < 20; round++) {
+    let changed = 0;
+    for (let i = 0; i < mons.length; i++) {
+      if (!adj[i].length) continue;
+      const votes = new Map<number, number>();
+      for (const [j, lift] of adj[i]) votes.set(label[j], (votes.get(label[j]) ?? 0) + Math.log(lift));
+      let best = label[i];
+      let bestV = votes.get(best) ?? 0;
+      for (const [l, v] of votes) if (v > bestV + 1e-9 || (Math.abs(v - bestV) < 1e-9 && l < best)) { best = l; bestV = v; }
+      if (best !== label[i]) { label[i] = best; changed++; }
+    }
+    if (!changed) break;
+  }
+
+  // Name cores by their two most-used members; tiny groups are left unnamed.
+  const groups = new Map<number, number[]>();
+  label.forEach((l, i) => groups.set(l, [...(groups.get(l) ?? []), i]));
+  const ranked = [...groups.values()].filter((g) => g.length >= 3).sort((p, q) => sum(q, mons) - sum(p, mons));
+  const coreOf = new Map<number, number>();
+  const cores: Core[] = ranked.map((g, c) => {
+    g.forEach((i) => coreOf.set(i, c));
+    const top = [...g].sort((p, q) => mons[q].usage - mons[p].usage);
+    return {
+      id: c,
+      label: coreLabel(ix, top.map((i) => mons[i].id)),
+      members: top.map((i) => mons[i].id),
+      color: CORE_COLORS[c % CORE_COLORS.length],
+    };
+  });
+
+  // Start each core on its own spoke so the simulation untangles quickly and the same way every time.
+  const k = Math.max(cores.length, 1);
+  const nodes: MapNode[] = mons.map((m, i) => {
+    const c = coreOf.get(i) ?? -1;
+    const angle = c >= 0 ? (c / k) * Math.PI * 2 : (i * 2.39996) % (Math.PI * 2);
+    const dist = c >= 0 ? 260 + ((i * 37) % 90) : 420 + ((i * 53) % 80);
+    const jitter = ((i * 97) % 100) / 100 - 0.5;
+    return {
+      id: m.id,
+      usage: m.usage,
+      r: 12 + 26 * Math.sqrt(m.usage / maxUsage),
+      cluster: c,
+      x: Math.cos(angle + jitter * 0.6) * dist,
+      y: Math.sin(angle + jitter * 0.6) * dist,
+      vx: 0,
+      vy: 0,
+    };
+  });
+  return { nodes, edges, cores, adj, byId };
+}
+
+const WEATHER_NAME: Record<string, string> = { rain: "Rain", sun: "Sun", sand: "Sand", snow: "Snow" };
+
+/** "Rain · Pelipper + Barraskewda" when a weather setter anchors the core, else its two most-used members. */
+function coreLabel(ix: Index, ids: string[]): string {
+  const nameOf = (id: string) => ix.dex.pokemon[id]?.name ?? id;
+  // Only a tight core earns an archetype name; a big catch-all group that merely contains a setter doesn't.
+  const tight = ids.length <= 14;
+  const setter = tight && ids.find((id) => ix.byId.get(id)?.abilities.some(([a, s]) => WEATHER_SETTERS[a] && s >= 0.5));
+  if (setter) {
+    const kind = WEATHER_SETTERS[ix.byId.get(setter)!.abilities.find(([a]) => WEATHER_SETTERS[a])![0]];
+    // A setter alone isn't a weather team: something in the core has to benefit from it.
+    const abuser = ids.find((id) => id !== setter && ix.byId.get(id)?.abilities.some(([a, s]) => WEATHER_ABUSERS[a] === kind && s >= 0.3));
+    const partner = abuser ?? ids.find((id) => id !== setter);
+    if (WEATHER_NAME[kind] && abuser) return \`\${WEATHER_NAME[kind]} · \${nameOf(setter)}\${partner ? \` + \${nameOf(partner)}\` : ""}\`;
+  }
+  const recovery = ids.filter((id) => ix.rolesOf.get(id)?.has("recovery")).length;
+  if (tight && ids.length >= 5 && recovery / ids.length >= 0.6) return \`Stall · \${ids.slice(0, 2).map(nameOf).join(" + ")}\`;
+  return ids.slice(0, 2).map(nameOf).join(" + ");
+}
+
+const sum = (g: number[], mons: Index["meta"]["mons"]) => g.reduce((a, i) => a + mons[i].usage, 0);
+
+/** One step of the force simulation. Returns the total movement, so callers can stop when it settles. */
+export function step(g: MetaGraph, alpha: number): number {
+  const n = g.nodes;
+  const fx = new Float64Array(n.length);
+  const fy = new Float64Array(n.length);
+  // Repulsion between every pair, plus a hard push when sprites overlap.
+  for (let i = 0; i < n.length; i++) {
+    for (let j = i + 1; j < n.length; j++) {
+      let dx = n[j].x - n[i].x;
+      let dy = n[j].y - n[i].y;
+      let d2 = dx * dx + dy * dy;
+      if (d2 < 0.01) { dx = (i - j) * 0.1; dy = 0.1; d2 = dx * dx + dy * dy; }
+      const d = Math.sqrt(d2);
+      const minD = n[i].r + n[j].r + 6;
+      // Different cores push apart harder, so each core reads as its own island.
+      let f = (n[i].cluster !== n[j].cluster ? 4200 : 2200) / d2;
+      if (d < minD) f += (minD - d) * 0.5;
+      const ux = dx / d;
+      const uy = dy / d;
+      fx[i] -= ux * f; fy[i] -= uy * f;
+      fx[j] += ux * f; fy[j] += uy * f;
+    }
+  }
+  // Springs: stronger partnerships pull tighter.
+  for (const e of g.edges) {
+    const a = n[e.a];
+    const b = n[e.b];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const d = Math.sqrt(dx * dx + dy * dy) || 1;
+    const rest = a.r + b.r + 40 + 80 * (1 - e.w);
+    const f = (d - rest) * 0.02 * (0.3 + e.w);
+    fx[e.a] += (dx / d) * f; fy[e.a] += (dy / d) * f;
+    fx[e.b] -= (dx / d) * f; fy[e.b] -= (dy / d) * f;
+  }
+  // Cores attract their own members; gravity keeps everything on screen.
+  const cx = new Map<number, [number, number, number]>();
+  for (const p of n) if (p.cluster >= 0) {
+    const c = cx.get(p.cluster) ?? [0, 0, 0];
+    cx.set(p.cluster, [c[0] + p.x, c[1] + p.y, c[2] + 1]);
+  }
+  let moved = 0;
+  n.forEach((p, i) => {
+    const c = p.cluster >= 0 ? cx.get(p.cluster) : undefined;
+    if (c) { fx[i] += (c[0] / c[2] - p.x) * 0.03; fy[i] += (c[1] / c[2] - p.y) * 0.03; }
+    fx[i] -= p.x * 0.006;
+    fy[i] -= p.y * 0.006;
+    p.vx = (p.vx + fx[i] * alpha) * 0.6;
+    p.vy = (p.vy + fy[i] * alpha) * 0.6;
+    p.x += p.vx;
+    p.y += p.vy;
+    moved += Math.abs(p.vx) + Math.abs(p.vy);
+  });
+  return moved;
+}
+
+/** Run the layout to rest (used for reduced motion, tests, and as the animation's end state). */
+export function settle(g: MetaGraph, ticks = 300): MetaGraph {
+  for (let t = 0; t < ticks; t++) step(g, alphaAt(t, ticks));
+  return g;
+}
+
+export const alphaAt = (t: number, total: number) => 1 - 0.9 * (t / total);
+
+export function bounds(g: MetaGraph, pad = 40): { x: number; y: number; w: number; h: number } {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const p of g.nodes) {
+    x0 = Math.min(x0, p.x - p.r); y0 = Math.min(y0, p.y - p.r);
+    x1 = Math.max(x1, p.x + p.r); y1 = Math.max(y1, p.y + p.r);
+  }
+  if (!isFinite(x0)) return { x: -400, y: -300, w: 800, h: 600 };
+  return { x: x0 - pad, y: y0 - pad, w: x1 - x0 + pad * 2, h: y1 - y0 + pad * 2 };
+}
+
+export interface LabelBox { id: number; label: string; color: string; members: string[]; x: number; y: number }
+
+/** Put each core's name above its members, nudging labels up until they stop overlapping. */
+export function placeLabels(g: MetaGraph, fontSize = 15): LabelBox[] {
+  const placed: { x0: number; x1: number; y0: number; y1: number }[] = [];
+  const out: LabelBox[] = [];
+  const order = [...g.cores].sort((a, b) => b.members.length - a.members.length);
+  for (const c of order) {
+    const ms = c.members.map((id) => g.nodes[g.byId.get(id)!]);
+    const x = ms.reduce((a, p) => a + p.x, 0) / ms.length;
+    let y = Math.min(...ms.map((p) => p.y - p.r)) - 12;
+    const half = (c.label.length * fontSize * 0.58) / 2;
+    for (let tries = 0; tries < 12; tries++) {
+      const hit = placed.find((b) => x - half < b.x1 && x + half > b.x0 && y - fontSize < b.y1 && y + 4 > b.y0);
+      if (!hit) break;
+      y = hit.y0 - 4;
+    }
+    placed.push({ x0: x - half, x1: x + half, y0: y - fontSize, y1: y + 4 });
+    out.push({ id: c.id, label: c.label, color: c.color, members: c.members, x, y });
+  }
+  return out;
+}
+`,g=`// Showdown team export ("paste" format) and shareable links.
 
 import type { Dex, Meta, MonStats, StatId } from "./types";
 
@@ -3617,7 +4085,7 @@ export function spriteUrl(dex: Dex, id: string, style: "home" | "gen5" = "home")
   const dir = style === "home" ? "home-centered" : "gen5";
   return \`https://play.pokemonshowdown.com/sprites/\${dir}/\${base}\${forme}.png\`;
 }
-`,h=`// Shapes of the files written by scripts/build-data.mjs, plus the engine's own types.
+`,_=`// Shapes of the files written by scripts/build-data.mjs, plus the engine's own types.
 
 export type StatId = "hp" | "atk" | "def" | "spa" | "spd" | "spe";
 export type Stats = Record<StatId, number>;
@@ -3785,7 +4253,7 @@ export interface TeamReport {
   physical: number;
   special: number;
 }
-`,g=`import { StrictMode } from "react";
+`,v=`import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
 import "./styles.css";
@@ -3795,9 +4263,9 @@ createRoot(document.getElementById("root")!).render(
     <App />
   </StrictMode>,
 );
-`,_=e(),v=t(),y=`./`,b=Object.assign({"../museum/exhibit-001-poketeamcalculator-2019/PokeTeamCalculator/src/edu/miracosta/cs113/MatrixGraph.java":n,"../museum/exhibit-001-poketeamcalculator-2019/PokeTeamCalculator/src/edu/miracosta/cs113/PokeTeam.java":r,"../museum/exhibit-001-poketeamcalculator-2019/PokeTeamCalculator/src/edu/miracosta/cs113/Pokemon.java":i,"../museum/exhibit-001-poketeamcalculator-2019/PokeTeamCalculator/src/edu/miracosta/cs113/PokemonTeamBuilder.java":a,"../museum/exhibit-001-poketeamcalculator-2019/PokeTeamCalculator/src/edu/miracosta/cs113/TypeRatioGenerator.java":o}),x=Object.assign({"../museum/exhibit-001-poketeamcalculator-2019/PokeTeamCalculator/PokeData.txt":s,"../museum/exhibit-001-poketeamcalculator-2019/PokeTeamCalculator/pokeTypeWeaknessChart.txt":c}),S=Object.assign({"./App.tsx":l,"./lib/ai.ts":u,"./lib/engine.ts":d,"./lib/intent.ts":f,"./lib/key.ts":p,"./lib/showdown.ts":m,"./lib/types.ts":h,"./main.tsx":g}),C=e=>e.split(`
-`).filter(e=>e.trim()).length,w=Object.values(b).reduce((e,t)=>e+C(t),0),T=Object.keys(b).length,E=Object.values(b).reduce((e,t)=>e+(t.match(/TODO/g)?.length??0),0),D=Object.entries(x).find(([e])=>e.endsWith(`PokeData.txt`))?.[1]??``,O=Object.entries(x).find(([e])=>e.endsWith(`pokeTypeWeaknessChart.txt`))?.[1]??``,k=D.split(`
-`).filter(e=>/^\d{3}\s/.test(e)&&!e.startsWith(`000`)),A=e=>k.find(t=>t.includes(e))?.replace(/\t+/g,`  `).trim()??``,j=Object.values(S).reduce((e,t)=>e+C(t),0),M=Object.values(b).join(`
-`).match(/TODO: FIGURE OUT HOW TO HANDLE THE TEAM HAVING NO POKEMON[^\n]*/)?.[0]??``;function N({dex:e,onExit:t}){(0,_.useEffect)(()=>{window.scrollTo(0,0);let e=e=>e.key===`Escape`&&t();return window.addEventListener(`keydown`,e),()=>window.removeEventListener(`keydown`,e)},[t]);let n=e.formats.reduce((e,t)=>e+t.battles,0),r=[[`Built by`,`2 students, CS 113 final project`],[`Build time`,`2–3 weeks`],[`Platform`,`Java Swing desktop window`],[`Pokémon`,`${k.length}, Generation 1 only`],[`Where the data came from`,`typed in by hand, typos included`],[`Sprites`,`303 bundled PNGs, 56×56`],[`How it picks`,`filter by tier, style and one type, then the lightest edge in a graph`],[`Empty team`,`always Zapdos`],[`Code`,`${w.toLocaleString()} lines of Java in ${T} classes`]],i=[[`Built by`,`1 person and Claude Opus 5.5`],[`Build time`,`≈15 minutes to a working pull request`],[`Platform`,`any browser, free on GitHub Pages`],[`Pokémon`,`${Object.keys(e.pokemon).length} across ${e.formats.length} competitive formats`],[`Where the data came from`,`${n.toLocaleString()} real ladder battles, ${e.month}`],[`Sprites`,`3D renders, loaded live`],[`How it picks`,`synergy, threat coverage, type pressure, roles and usage, then a beam search`],[`Empty team`,`8 ranked starts, each with reasons`],[`Code`,`${j.toLocaleString()} lines of TypeScript, plus a model that reads English`]];return(0,v.jsxs)(`div`,{className:`museum`,children:[(0,v.jsxs)(`div`,{className:`museum-top`,children:[(0,v.jsx)(`button`,{className:`museum-exit`,onClick:t,children:`← Back to 2026`}),(0,v.jsx)(`span`,{children:`Admission free · Please do not lick the exhibits`})]}),(0,v.jsxs)(`header`,{className:`museum-hero`,children:[(0,v.jsx)(`p`,{className:`eyebrow`,children:`The Museum of Ancient Software`}),(0,v.jsxs)(`h1`,{children:[`Exhibit 001`,(0,v.jsx)(`br`,{}),(0,v.jsx)(`em`,{children:`PokeTeamCalculator`})]}),(0,v.jsxs)(`p`,{className:`dates`,children:[`Java Swing · 2018–2019 · on permanent loan from `,(0,v.jsx)(`code`,{children:`museum/exhibit-001-poketeamcalculator-2019/`})]}),(0,v.jsxs)(`div`,{className:`rope`,"aria-hidden":!0,children:[(0,v.jsx)(`span`,{}),(0,v.jsx)(`span`,{})]})]}),(0,v.jsxs)(`section`,{className:`gallery`,children:[(0,v.jsxs)(`figure`,{className:`frame wide`,children:[(0,v.jsx)(`img`,{src:`${y}museum/screenshot-2019.png`,alt:`The 2019 Java app: dropdown menus for six Pokémon and a Make Best Team button`}),(0,v.jsxs)(`figcaption`,{className:`placard`,children:[(0,v.jsx)(`b`,{children:`Untitled (Make Best Team)`}),`, 2019`,(0,v.jsx)(`span`,{children:`Java Swing, default gray. Six dropdown menus, a lock-in button for each, and one big button full of hope.`})]})]}),(0,v.jsxs)(`figure`,{className:`frame`,children:[(0,v.jsx)(`img`,{src:`${y}museum/uml-2019.png`,alt:`UML class diagram of the 2019 app`}),(0,v.jsxs)(`figcaption`,{className:`placard`,children:[(0,v.jsx)(`b`,{children:`Official UML`}),`, 2019`,(0,v.jsx)(`span`,{children:`Five classes and how they fit together. The suggestion engine at its heart was a weighted graph.`})]})]}),(0,v.jsxs)(`figure`,{className:`frame specimen`,children:[(0,v.jsx)(`div`,{className:`sprites-row`,children:[`1L`,`6L`,`25L`,`145L`].map(e=>(0,v.jsx)(`img`,{src:`${y}museum/sprite-${e}.png`,alt:``,width:84,height:84},e))}),(0,v.jsxs)(`figcaption`,{className:`placard`,children:[(0,v.jsx)(`b`,{children:`Four of 303 bundled sprites`}),(0,v.jsx)(`span`,{children:`Shipped inside the app, 56 pixels square. Today's version loads high-resolution renders of every form on demand.`})]})]}),(0,v.jsxs)(`figure`,{className:`frame card zapdos`,children:[(0,v.jsx)(`img`,{src:`${y}museum/sprite-145L.png`,alt:`Zapdos, 2019 sprite`,width:112,height:112}),(0,v.jsx)(`blockquote`,{children:(0,v.jsx)(`code`,{children:`suggestion = allPokemon.get(145);`})}),(0,v.jsxs)(`figcaption`,{className:`placard`,children:[(0,v.jsx)(`b`,{children:`The Zapdos Doctrine`}),(0,v.jsx)(`span`,{children:`In 2019, an empty team got exactly one suggestion, whoever you were and whatever you wanted: Zapdos.`})]})]}),(0,v.jsxs)(`figure`,{className:`frame card ledger`,children:[(0,v.jsx)(`pre`,{children:[A(`Bulbasuar`),A(`Venusuar`),A(`Mr.Mine`)].join(`
-`)}),(0,v.jsxs)(`figcaption`,{className:`placard`,children:[(0,v.jsx)(`b`,{children:`The Hand-Typed Ledger`}),` `,(0,v.jsx)(`span`,{className:`sic`,children:`[sic] [sic] [sic]`}),(0,v.jsxs)(`span`,{children:[k.length,` Pokémon entered by hand: name, two types, a battle style and a tier. Bulbasaur, Venusaur and Mr. Mime were each lost in transcription.`]})]})]}),(0,v.jsxs)(`figure`,{className:`frame card tablet`,children:[(0,v.jsx)(`div`,{className:`tab-grid`,children:O.trim().split(`
-`).slice(0,6).flatMap((e,t)=>e.trim().split(/\s+/).map((e,n)=>(0,v.jsx)(`span`,{className:`v${e.replace(`.`,``)}`,children:e===`1.0`?`·`:e===`0.0`?`0`:e===`2.0`?`2`:`½`},`${t}-${n}`)))}),(0,v.jsxs)(`figcaption`,{className:`placard`,children:[(0,v.jsx)(`b`,{children:`Tablet of Effectiveness`}),(0,v.jsx)(`span`,{children:`Every type matchup as an 18 × 18 grid of multipliers in a plain text file. Shown: the first six rows.`})]})]}),(0,v.jsxs)(`figure`,{className:`frame card todo`,children:[(0,v.jsxs)(`pre`,{children:[`// `,M]}),(0,v.jsxs)(`figcaption`,{className:`placard`,children:[(0,v.jsx)(`b`,{children:`The Unsolved Problem of 2019`}),(0,v.jsxs)(`span`,{children:[`One of `,E,` TODOs left in the code. How do you suggest a team when there's no team yet? `,(0,v.jsx)(`i`,{children:`Resolved in 2026: start from the ladder's strongest picks and explain each one.`})]})]})]})]}),(0,v.jsxs)(`section`,{className:`versus`,children:[(0,v.jsxs)(`h2`,{children:[`Then `,(0,v.jsx)(`span`,{children:`and`}),` now`]}),(0,v.jsxs)(`div`,{className:`versus-grid`,children:[(0,v.jsxs)(`div`,{className:`then`,children:[(0,v.jsx)(`h3`,{children:`2019`}),r.map(([e,t])=>(0,v.jsxs)(`div`,{className:`row`,children:[(0,v.jsx)(`span`,{children:e}),(0,v.jsx)(`b`,{children:t})]},e))]}),(0,v.jsxs)(`div`,{className:`now`,children:[(0,v.jsx)(`h3`,{children:`2026`}),i.map(([e,t])=>(0,v.jsxs)(`div`,{className:`row`,children:[(0,v.jsx)(`span`,{children:e}),(0,v.jsx)(`b`,{children:t})]},e))]})]}),(0,v.jsxs)(`p`,{className:`moral`,children:[`Same idea, one of the same authors, seven years apart. The 2019 version is still here, untouched, in `,(0,v.jsx)(`code`,{children:`museum/`}),`.`]})]}),(0,v.jsxs)(`footer`,{className:`museum-foot`,children:[(0,v.jsx)(`button`,{className:`gift`,onClick:t,children:`Exit through the gift shop →`}),(0,v.jsx)(`p`,{children:`Found the museum? There are three ways in: the Konami code, five taps on the ◆, or the small print at the bottom of the page.`})]})]})}export{N as default};
+`,y=e(),b=t(),x=`./`,S=Object.assign({"../museum/exhibit-001-poketeamcalculator-2019/PokeTeamCalculator/src/edu/miracosta/cs113/MatrixGraph.java":n,"../museum/exhibit-001-poketeamcalculator-2019/PokeTeamCalculator/src/edu/miracosta/cs113/PokeTeam.java":r,"../museum/exhibit-001-poketeamcalculator-2019/PokeTeamCalculator/src/edu/miracosta/cs113/Pokemon.java":i,"../museum/exhibit-001-poketeamcalculator-2019/PokeTeamCalculator/src/edu/miracosta/cs113/PokemonTeamBuilder.java":a,"../museum/exhibit-001-poketeamcalculator-2019/PokeTeamCalculator/src/edu/miracosta/cs113/TypeRatioGenerator.java":o}),C=Object.assign({"../museum/exhibit-001-poketeamcalculator-2019/PokeTeamCalculator/PokeData.txt":s,"../museum/exhibit-001-poketeamcalculator-2019/PokeTeamCalculator/pokeTypeWeaknessChart.txt":c}),w=Object.assign({"./App.tsx":l,"./MetaMap.tsx":u,"./lib/ai.ts":d,"./lib/engine.ts":f,"./lib/intent.ts":p,"./lib/key.ts":m,"./lib/metamap.ts":h,"./lib/showdown.ts":g,"./lib/types.ts":_,"./main.tsx":v}),T=e=>e.split(`
+`).filter(e=>e.trim()).length,E=Object.values(S).reduce((e,t)=>e+T(t),0),D=Object.keys(S).length,O=Object.values(S).reduce((e,t)=>e+(t.match(/TODO/g)?.length??0),0),k=Object.entries(C).find(([e])=>e.endsWith(`PokeData.txt`))?.[1]??``,A=Object.entries(C).find(([e])=>e.endsWith(`pokeTypeWeaknessChart.txt`))?.[1]??``,j=k.split(`
+`).filter(e=>/^\d{3}\s/.test(e)&&!e.startsWith(`000`)),M=e=>j.find(t=>t.includes(e))?.replace(/\t+/g,`  `).trim()??``,N=Object.values(w).reduce((e,t)=>e+T(t),0),P=Object.values(S).join(`
+`).match(/TODO: FIGURE OUT HOW TO HANDLE THE TEAM HAVING NO POKEMON[^\n]*/)?.[0]??``;function F({dex:e,onExit:t}){(0,y.useEffect)(()=>{window.scrollTo(0,0);let e=e=>e.key===`Escape`&&t();return window.addEventListener(`keydown`,e),()=>window.removeEventListener(`keydown`,e)},[t]);let n=e.formats.reduce((e,t)=>e+t.battles,0),r=[[`Built by`,`2 students, CS 113 final project`],[`Build time`,`2–3 weeks`],[`Platform`,`Java Swing desktop window`],[`Pokémon`,`${j.length}, Generation 1 only`],[`Where the data came from`,`typed in by hand, typos included`],[`Sprites`,`303 bundled PNGs, 56×56`],[`How it picks`,`filter by tier, style and one type, then the lightest edge in a graph`],[`Empty team`,`always Zapdos`],[`Code`,`${E.toLocaleString()} lines of Java in ${D} classes`]],i=[[`Built by`,`1 person and Claude Opus 5.5`],[`Build time`,`≈15 minutes to a working pull request`],[`Platform`,`any browser, free on GitHub Pages`],[`Pokémon`,`${Object.keys(e.pokemon).length} across ${e.formats.length} competitive formats`],[`Where the data came from`,`${n.toLocaleString()} real ladder battles, ${e.month}`],[`Sprites`,`3D renders, loaded live`],[`How it picks`,`synergy, threat coverage, type pressure, roles and usage, then a beam search`],[`Empty team`,`8 ranked starts, each with reasons`],[`Code`,`${N.toLocaleString()} lines of TypeScript, plus a model that reads English`]];return(0,b.jsxs)(`div`,{className:`museum`,children:[(0,b.jsxs)(`div`,{className:`museum-top`,children:[(0,b.jsx)(`button`,{className:`museum-exit`,onClick:t,children:`← Back to 2026`}),(0,b.jsx)(`span`,{children:`Admission free · Please do not lick the exhibits`})]}),(0,b.jsxs)(`header`,{className:`museum-hero`,children:[(0,b.jsx)(`p`,{className:`eyebrow`,children:`The Museum of Ancient Software`}),(0,b.jsxs)(`h1`,{children:[`Exhibit 001`,(0,b.jsx)(`br`,{}),(0,b.jsx)(`em`,{children:`PokeTeamCalculator`})]}),(0,b.jsxs)(`p`,{className:`dates`,children:[`Java Swing · 2018–2019 · on permanent loan from `,(0,b.jsx)(`code`,{children:`museum/exhibit-001-poketeamcalculator-2019/`})]}),(0,b.jsxs)(`div`,{className:`rope`,"aria-hidden":!0,children:[(0,b.jsx)(`span`,{}),(0,b.jsx)(`span`,{})]})]}),(0,b.jsxs)(`section`,{className:`gallery`,children:[(0,b.jsxs)(`figure`,{className:`frame wide`,children:[(0,b.jsx)(`img`,{src:`${x}museum/screenshot-2019.png`,alt:`The 2019 Java app: dropdown menus for six Pokémon and a Make Best Team button`}),(0,b.jsxs)(`figcaption`,{className:`placard`,children:[(0,b.jsx)(`b`,{children:`Untitled (Make Best Team)`}),`, 2019`,(0,b.jsx)(`span`,{children:`Java Swing, default gray. Six dropdown menus, a lock-in button for each, and one big button full of hope.`})]})]}),(0,b.jsxs)(`figure`,{className:`frame`,children:[(0,b.jsx)(`img`,{src:`${x}museum/uml-2019.png`,alt:`UML class diagram of the 2019 app`}),(0,b.jsxs)(`figcaption`,{className:`placard`,children:[(0,b.jsx)(`b`,{children:`Official UML`}),`, 2019`,(0,b.jsx)(`span`,{children:`Five classes and how they fit together. The suggestion engine at its heart was a weighted graph.`})]})]}),(0,b.jsxs)(`figure`,{className:`frame specimen`,children:[(0,b.jsx)(`div`,{className:`sprites-row`,children:[`1L`,`6L`,`25L`,`145L`].map(e=>(0,b.jsx)(`img`,{src:`${x}museum/sprite-${e}.png`,alt:``,width:84,height:84},e))}),(0,b.jsxs)(`figcaption`,{className:`placard`,children:[(0,b.jsx)(`b`,{children:`Four of 303 bundled sprites`}),(0,b.jsx)(`span`,{children:`Shipped inside the app, 56 pixels square. Today's version loads high-resolution renders of every form on demand.`})]})]}),(0,b.jsxs)(`figure`,{className:`frame card zapdos`,children:[(0,b.jsx)(`img`,{src:`${x}museum/sprite-145L.png`,alt:`Zapdos, 2019 sprite`,width:112,height:112}),(0,b.jsx)(`blockquote`,{children:(0,b.jsx)(`code`,{children:`suggestion = allPokemon.get(145);`})}),(0,b.jsxs)(`figcaption`,{className:`placard`,children:[(0,b.jsx)(`b`,{children:`The Zapdos Doctrine`}),(0,b.jsx)(`span`,{children:`In 2019, an empty team got exactly one suggestion, whoever you were and whatever you wanted: Zapdos.`})]})]}),(0,b.jsxs)(`figure`,{className:`frame card ledger`,children:[(0,b.jsx)(`pre`,{children:[M(`Bulbasuar`),M(`Venusuar`),M(`Mr.Mine`)].join(`
+`)}),(0,b.jsxs)(`figcaption`,{className:`placard`,children:[(0,b.jsx)(`b`,{children:`The Hand-Typed Ledger`}),` `,(0,b.jsx)(`span`,{className:`sic`,children:`[sic] [sic] [sic]`}),(0,b.jsxs)(`span`,{children:[j.length,` Pokémon entered by hand: name, two types, a battle style and a tier. Bulbasaur, Venusaur and Mr. Mime were each lost in transcription.`]})]})]}),(0,b.jsxs)(`figure`,{className:`frame card tablet`,children:[(0,b.jsx)(`div`,{className:`tab-grid`,children:A.trim().split(`
+`).slice(0,6).flatMap((e,t)=>e.trim().split(/\s+/).map((e,n)=>(0,b.jsx)(`span`,{className:`v${e.replace(`.`,``)}`,children:e===`1.0`?`·`:e===`0.0`?`0`:e===`2.0`?`2`:`½`},`${t}-${n}`)))}),(0,b.jsxs)(`figcaption`,{className:`placard`,children:[(0,b.jsx)(`b`,{children:`Tablet of Effectiveness`}),(0,b.jsx)(`span`,{children:`Every type matchup as an 18 × 18 grid of multipliers in a plain text file. Shown: the first six rows.`})]})]}),(0,b.jsxs)(`figure`,{className:`frame card todo`,children:[(0,b.jsxs)(`pre`,{children:[`// `,P]}),(0,b.jsxs)(`figcaption`,{className:`placard`,children:[(0,b.jsx)(`b`,{children:`The Unsolved Problem of 2019`}),(0,b.jsxs)(`span`,{children:[`One of `,O,` TODOs left in the code. How do you suggest a team when there's no team yet? `,(0,b.jsx)(`i`,{children:`Resolved in 2026: start from the ladder's strongest picks and explain each one.`})]})]})]})]}),(0,b.jsxs)(`section`,{className:`versus`,children:[(0,b.jsxs)(`h2`,{children:[`Then `,(0,b.jsx)(`span`,{children:`and`}),` now`]}),(0,b.jsxs)(`div`,{className:`versus-grid`,children:[(0,b.jsxs)(`div`,{className:`then`,children:[(0,b.jsx)(`h3`,{children:`2019`}),r.map(([e,t])=>(0,b.jsxs)(`div`,{className:`row`,children:[(0,b.jsx)(`span`,{children:e}),(0,b.jsx)(`b`,{children:t})]},e))]}),(0,b.jsxs)(`div`,{className:`now`,children:[(0,b.jsx)(`h3`,{children:`2026`}),i.map(([e,t])=>(0,b.jsxs)(`div`,{className:`row`,children:[(0,b.jsx)(`span`,{children:e}),(0,b.jsx)(`b`,{children:t})]},e))]})]}),(0,b.jsxs)(`p`,{className:`moral`,children:[`Same idea, one of the same authors, seven years apart. The 2019 version is still here, untouched, in `,(0,b.jsx)(`code`,{children:`museum/`}),`.`]})]}),(0,b.jsxs)(`footer`,{className:`museum-foot`,children:[(0,b.jsx)(`button`,{className:`gift`,onClick:t,children:`Exit through the gift shop →`}),(0,b.jsx)(`p`,{children:`Found the museum? There are three ways in: the Konami code, five taps on the ◆, or the small print at the bottom of the page.`})]})]})}export{F as default};

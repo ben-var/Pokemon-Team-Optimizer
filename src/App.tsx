@@ -8,6 +8,7 @@ import { getKey, setKey } from "./lib/key";
 // The Claude SDK is only downloaded when someone with a key uses it.
 const ai = () => import("./lib/ai");
 const Museum = lazy(() => import("./Museum"));
+import MetaMap from "./MetaMap";
 const KONAMI = ["ArrowUp", "ArrowUp", "ArrowDown", "ArrowDown", "ArrowLeft", "ArrowRight", "ArrowLeft", "ArrowRight", "b", "a"];
 import { exportTeam, readHash, writeHash, spriteUrl } from "./lib/showdown";
 
@@ -216,6 +217,8 @@ export default function App() {
               </div>
             </section>
           )}
+
+          <MetaMap ix={ix} team={legalTeam} picks={suggestions.map((s) => s.id)} onAdd={add} />
 
           <Coach ix={ix} team={legalTeam} report={report} suggestions={suggestions} request={intentBy ? query : ""} apiKey={apiKey} onNeedKey={() => setShowSettings(true)} />
         </div>

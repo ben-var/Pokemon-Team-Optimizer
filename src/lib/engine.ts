@@ -32,11 +32,11 @@ const ROLE_LABEL: Record<Role, string> = {
 /** Roles every team should cover, in order of importance. */
 const CORE_ROLES: Role[] = ["hazards", "removal", "pivot", "speed", "priority"];
 
-const WEATHER_SETTERS: Record<string, Archetype> = {
+export const WEATHER_SETTERS: Record<string, Archetype> = {
   drizzle: "rain", primordialsea: "rain", drought: "sun", desolateland: "sun", orichalcumpulse: "sun",
   sandstream: "sand", snowwarning: "snow",
 };
-const WEATHER_ABUSERS: Record<string, Archetype> = {
+export const WEATHER_ABUSERS: Record<string, Archetype> = {
   swiftswim: "rain", raindish: "rain", hydration: "rain", dryskin: "rain",
   chlorophyll: "sun", solarpower: "sun", protosynthesis: "sun", flowergift: "sun", harvest: "sun",
   sandrush: "sand", sandforce: "sand", sandveil: "sand",
